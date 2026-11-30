@@ -197,6 +197,7 @@ function injectCSS() {
     .magik-dur-grid3 { display: flex; gap: 6px; }
     .magik-dur-fld { flex: 1; min-width: 0; background: #1d1d1d; border: 1px solid #444; border-radius: 4px; display: flex; align-items: center; justify-content: space-between; padding: 4px 7px; gap: 4px; }
     .magik-dur-fld:focus-within { border-color: var(--magik-dur-acc); }
+    .magik-dur-fld.bad { border-color: #e8694a; }
     .magik-dur-fld span { font-size: 10px; color: var(--magik-dur-acc); letter-spacing: .3px; }
     .magik-dur-fld input { width: 52px; background: none; border: none; outline: none; text-align: right; color: var(--magik-dur-acc); font: 12px 'Segoe UI', sans-serif; }
     .magik-dur-prev { background: rgba(0,0,0,0.25); border-radius: 4px; padding: 7px 9px; font: 11px/1.6 monospace; color: rgba(255,255,255,0.8); max-height: 132px; overflow: auto; }
@@ -225,6 +226,9 @@ function chipsFor(node) {
     ? normalizeChips(list)
     : [...DEFAULT_CHIPS];
 }
+
+// The slider's own range: 0 up to the longest allowed length, never less than 10 s.
+function sliderMax(node) { return Math.max(10, ...chipsFor(node)); }
 
 function addChipsWidget(node) {
   const element = document.createElement("div");
@@ -300,8 +304,7 @@ function addSliderWidget(node) {
   widget.serialize = false;
   element.style.setProperty("--comfy-widget-min-height", `${CHIPS_MIN_H + 2 * CORNER}px`);
   const render = () => {
-    const chips = chipsFor(node);
-    const hi = Math.max(10, ...chips);
+    const hi = sliderMax(node);
     range.min = 0;
     range.max = hi;
     range.step = 0.1;
@@ -328,6 +331,7 @@ function addSliderWidget(node) {
 let _panel = null;
 let _panelNode = null;
 let _chipsInput = null;
+let _panelSync = null;   // refreshes the open panel from the node: see fillPanel
 
 const PICK_BUTTONS = "buttons";
 const PICK_SLIDER = "slider";
@@ -376,6 +380,33 @@ function parseChips(text) {
     .filter((v) => Number.isFinite(v));
 }
 
+// One rule for "does the current length still fit the way it is picked?", used
+// whenever the pick mode or the allowed lengths change. It reads `seconds` NOW
+// (a chip click or the slider may have changed it since the panel was built).
+//   Buttons: inside the shortest..longest button.  Slider: inside the slider's
+//   own range.  Type it: anything goes, so it is never touched.
+function fitSecondsToMode(node) {
+  const s = parseFloat(widgetValues(node).seconds);
+  if (!Number.isFinite(s)) return;
+  const mode = pickMode(node);
+  const chips = chipsFor(node);
+  let fitted = s;
+  if (mode === PICK_BUTTONS) fitted = Math.min(chips[chips.length - 1], Math.max(chips[0], s));
+  else if (mode === PICK_SLIDER) fitted = Math.min(sliderMax(node), Math.max(0, s));
+  if (fitted !== s) setWidgetValue(node, "seconds", fitted);
+}
+
+// Commit the allowed-durations text: the one path for Enter/blur and for
+// closing the panel. Returns the list that was kept, or null if nothing usable.
+function commitAllowed(node, text) {
+  const list = normalizeChips(parseChips(text));
+  if (!list.length) return null;
+  node.properties = node.properties || {};
+  node.properties.magik_duration_chips = list;
+  fitSecondsToMode(node);
+  return list;
+}
+
 // frames the recipe numbers would send for a given length; null in formula mode
 function previewFor(node, seconds) {
   const w = widgetValues(node);
@@ -403,10 +434,11 @@ function closeSettingsPanel() {
   // commit a half-typed durations list on close (the outside pointerdown runs
   // before the input's blur/change would)
   if (_panel && _panelNode && _chipsInput) {
-    const list = normalizeChips(parseChips(_chipsInput.value));
-    if (list.length) {
-      _panelNode.properties = _panelNode.properties || {};
-      _panelNode.properties.magik_duration_chips = list;
+    const typed = normalizeChips(parseChips(_chipsInput.value)).join(",");
+    // only when it really changed: merely opening and closing the panel must
+    // not write the default list into the workflow or move `seconds`
+    if (typed && typed !== chipsFor(_panelNode).join(",")) {
+      commitAllowed(_panelNode, _chipsInput.value);
       repaintExtras(_panelNode);
     }
   }
@@ -416,6 +448,7 @@ function closeSettingsPanel() {
   _panel = null;
   _panelNode = null;
   _chipsInput = null;
+  _panelSync = null;
 }
 
 function nodeScreenRect(node) {
@@ -456,6 +489,17 @@ function placeBeside(panel, rect) {
 }
 
 
+// After a rebuild the panel can be taller (a formula box, more rows): pull it
+// back inside the window. placeBeside only ever ran once, at open.
+function keepOnScreen(panel) {
+  const r = panel.getBoundingClientRect();
+  const pad = 8;
+  const left = Math.max(pad, Math.min(r.left, window.innerWidth - r.width - pad));
+  const top = Math.max(pad, Math.min(r.top, window.innerHeight - r.height - pad));
+  if (left !== r.left) panel.style.left = left + "px";
+  if (top !== r.top) panel.style.top = top + "px";
+}
+
 function panelSection(title) {
   const s = document.createElement("div");
   s.className = "magik-dur-sec";
@@ -475,29 +519,67 @@ function panelPill(label, on, tip, onClick) {
   return p;
 }
 
-function panelField(label, value, onChange, tip) {
+// Bounds for a panel number field: the node widget's own min/max (they come
+// from the Python INPUT_TYPES, so there is one source of truth), else the
+// limits mirrored in the maths block. The panel writes straight to the widget,
+// which bypasses the widget's own clamping, so it has to clamp itself or the
+// server rejects the prompt at queue time.
+function limitsOf(node, name, fallbackMax, int) {
+  const o = node.widgets?.find((w) => w.name === name)?.options;
+  return {
+    min: Number.isFinite(o?.min) ? o.min : 0,
+    max: Number.isFinite(o?.max) ? o.max : fallbackMax,
+    int,
+  };
+}
+
+function panelField(label, value, onChange, tip, limits = {}) {
   const f = document.createElement("div");
   f.className = "magik-dur-fld";
   const s = document.createElement("span");
   s.textContent = label;
   const i = document.createElement("input");
   i.type = "text";
-  i.value = String(value);
+  let shown = String(value);   // what the node holds; junk reverts to this
+  i.value = shown;
   if (tip) f.title = tip;
   i.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") { e.preventDefault(); i.blur(); }
   });
+  i.addEventListener("input", () => f.classList.remove("bad"));
   i.addEventListener("change", () => {
-    const v = parseFloat(i.value);
-    if (Number.isFinite(v)) onChange(v);
+    let v = parseFloat(i.value);
+    if (!Number.isFinite(v)) {   // not a number: apply nothing, put the old value back
+      i.value = shown;
+      f.classList.add("bad");
+      return;
+    }
+    if (limits.int) v = Math.trunc(v);
+    v = Math.max(limits.min ?? -Infinity, Math.min(limits.max ?? Infinity, v));
+    f.classList.remove("bad");
+    shown = String(fmt(v));
+    i.value = shown;             // show what was actually applied
+    onChange(v);
   });
+  // for the panel's sync: show a value that came from outside, and remember it
+  f.setValue = (v) => { shown = String(v); i.value = shown; f.classList.remove("bad"); };
   f.append(s, i);
   return f;
 }
 
 function fillPanel(bd, node, rebuild) {
+  // `changed` rebuilds the whole panel: only for clicks on pills, where the
+  // layout of the panel itself can change (recipe -> formula box or number fields).
   const changed = () => { hideAdvanced(node); repaintExtras(node); rebuild(); };
+  // `live` is for edits typed into a field. Rebuilding there deletes the field
+  // the user just tabbed or clicked into (focus lost, first click wasted), so
+  // it only refreshes what depends on the values: the recipe pills (a hand
+  // edit flips the recipe to Manual) and the "What it will send" list.
+  const live = () => { hideAdvanced(node); repaintExtras(node); paintRecipePills(); paintPreview(); };
+  // Build-time snapshot: fine for what is displayed, but never act on it for a
+  // value the user can change while the panel is open (a chip click, the
+  // slider, the seconds widget). Read those when you act: see fitSecondsToMode.
   const w = widgetValues(node);
 
   // ── How you pick ──
@@ -506,18 +588,14 @@ function fillPanel(bd, node, rebuild) {
   pickRow.className = "magik-dur-pills row";
   const pick = pickMode(node);
   for (const [mode, label, tip] of [
-    [PICK_BUTTONS, "Buttons", "Show one button per allowed length. Best for a few choices."],
-    [PICK_SLIDER, "Slider", "Drag between the shortest and longest allowed length."],
+    [PICK_BUTTONS, "Buttons", "Show one button per allowed length. A button lights up only when the current length matches it."],
+    [PICK_SLIDER, "Slider", "Drag to any length from 0 up to the longest allowed length (at least 10 s). It is not limited to the allowed lengths."],
     [PICK_NUMBER, "Type it", "Type any length in seconds."],
   ]) {
     pickRow.appendChild(panelPill(label, pick === mode, tip, () => {
       node.properties = node.properties || {};
       node.properties.magik_duration_pick = mode;
-      const chips = chipsFor(node);
-      const s = parseFloat(w.seconds);
-      if (Number.isFinite(s)) {
-        setWidgetValue(node, "seconds", Math.min(Math.max(...chips), Math.max(mode === PICK_BUTTONS ? Math.min(...chips) : 0, s)));
-      }
+      fitSecondsToMode(node);
       changed();
     }));
   }
@@ -537,14 +615,11 @@ function fillPanel(bd, node, rebuild) {
     if (e.key === "Enter") { e.preventDefault(); input.blur(); }
   });
   input.addEventListener("change", () => {
-    const list = normalizeChips(parseChips(input.value));
-    if (!list.length) { input.classList.add("bad"); return; }
+    const list = commitAllowed(node, input.value);
+    if (!list) { input.classList.add("bad"); return; }
     input.classList.remove("bad");
-    node.properties = node.properties || {};
-    node.properties.magik_duration_chips = list;
-    const s = parseFloat(w.seconds);
-    if (Number.isFinite(s)) setWidgetValue(node, "seconds", Math.min(list[list.length - 1], Math.max(list[0], s)));
-    changed();
+    input.value = list.join(", ");   // show what was kept: sorted, de-duplicated, at most 12
+    live();
   });
   allowed.appendChild(input);
   const note = document.createElement("div");
@@ -558,21 +633,30 @@ function fillPanel(bd, node, rebuild) {
   const recipeRow = document.createElement("div");
   recipeRow.className = "magik-dur-pills";
   const current = w.recipe;
+  const recipePills = [];
   for (const name of recipeNames(node)) {
-    recipeRow.appendChild(panelPill(name, current === name, undefined, () => {
+    const pill = panelPill(name, current === name, undefined, () => {
       setWidgetValue(node, "recipe", name);
       applyRecipeNumbers(node, name);
       changed();
-    }));
+    });
+    recipePills.push([name, pill]);
+    recipeRow.appendChild(pill);
   }
+  const paintRecipePills = () => {
+    const now = widgetValues(node).recipe;
+    for (const [name, pill] of recipePills) pill.classList.toggle("on", name === now);
+  };
   conv.appendChild(recipeRow);
+  let ta = null;                // the formula box, in Custom formula mode
+  const numberFields = [];      // [widget name, field wrapper], otherwise
   if (current === "Custom formula") {
-    const ta = document.createElement("textarea");
+    ta = document.createElement("textarea");
     ta.value = String(w.formula || "");
     ta.placeholder = "max(5, round(a * 24))";
     ta.title = "a is the length in seconds. fps and seconds are available too.";
     ta.addEventListener("keydown", (e) => e.stopPropagation());
-    ta.addEventListener("change", () => { setWidgetValue(node, "formula", ta.value); changed(); });
+    ta.addEventListener("change", () => { setWidgetValue(node, "formula", ta.value); live(); });
     conv.appendChild(ta);
     const fnote = document.createElement("div");
     fnote.className = "magik-dur-note";
@@ -581,15 +665,17 @@ function fillPanel(bd, node, rebuild) {
   } else {
     const row = document.createElement("div");
     row.className = "magik-dur-grid3";
-    row.append(
-      panelField("FPS", fmt(w.fps), (v) => { setWidgetValue(node, "fps", v); changed(); }, "Frames per second the model runs at"),
-      panelField("STEP", w.step, (v) => { setWidgetValue(node, "step", Math.trunc(v)); changed(); }, "Frame count must land on a multiple of this. 1 means no rounding."),
-      panelField("PLUS", w.plus, (v) => { setWidgetValue(node, "plus", Math.trunc(v)); changed(); }, "Added on top of the multiple: step 17, plus 5 means 22, 39, 56 ..."),
-    );
+    const fFps = panelField("FPS", fmt(w.fps), (v) => { setWidgetValue(node, "fps", v); live(); }, "Frames per second the model runs at", limitsOf(node, "fps", MAX_FPS, false));
+    const fStep = panelField("STEP", w.step, (v) => { setWidgetValue(node, "step", v); live(); }, "Frame count must land on a multiple of this. 1 means no rounding.", limitsOf(node, "step", MAX_STEP, true));
+    const fPlus = panelField("PLUS", w.plus, (v) => { setWidgetValue(node, "plus", v); live(); }, "Added on top of the multiple: step 17, plus 5 means 22, 39, 56 ...", limitsOf(node, "plus", MAX_STEP, true));
+    row.append(fFps, fStep, fPlus);
+    numberFields.push(["fps", fFps], ["step", fStep], ["plus", fPlus]);
     conv.appendChild(row);
     const row2 = document.createElement("div");
     row2.className = "magik-dur-grid3";
-    row2.appendChild(panelField("LEAST", w.min_frames, (v) => { setWidgetValue(node, "min_frames", Math.trunc(v)); changed(); }, "Never send fewer frames than this"));
+    const fLeast = panelField("LEAST", w.min_frames, (v) => { setWidgetValue(node, "min_frames", v); live(); }, "Never send fewer frames than this", limitsOf(node, "min_frames", MAX_FRAMES, true));
+    row2.appendChild(fLeast);
+    numberFields.push(["min_frames", fLeast]);
     conv.appendChild(row2);
   }
   bd.appendChild(conv);
@@ -598,28 +684,35 @@ function fillPanel(bd, node, rebuild) {
   const prevSec = panelSection("What it will send");
   const box = document.createElement("div");
   box.className = "magik-dur-prev";
-  const custom = current === "Custom formula" && String(w.formula || "").trim() !== "";
-  for (const v of chipsFor(node)) {
-    const line = document.createElement("div");
-    const secs = document.createElement("span");
-    secs.textContent = String(fmt(v)).padStart(6, " ") + " s  →  ";
-    const n = document.createElement("span");
-    n.className = "n";
-    line.append(secs, n);
-    if (!custom) {
-      const c = previewFor(node, v);
-      n.textContent = c.frames + " frames";
-      if (Math.abs(c.actual - v) > 0.005) {
-        const rn = document.createElement("span");
-        rn.textContent = `  (really ${fmt(c.actual)} s)`;
-        rn.style.color = "rgba(255,255,255,0.4)";
-        line.appendChild(rn);
+  const paintPreview = () => {
+    const cur = widgetValues(node);
+    const custom = cur.recipe === "Custom formula" && String(cur.formula || "").trim() !== "";
+    const keep = box.scrollTop;
+    box.textContent = "";
+    for (const v of chipsFor(node)) {
+      const line = document.createElement("div");
+      const secs = document.createElement("span");
+      secs.textContent = String(fmt(v)).padStart(6, " ") + " s  →  ";
+      const n = document.createElement("span");
+      n.className = "n";
+      line.append(secs, n);
+      if (!custom) {
+        const c = previewFor(node, v);
+        n.textContent = c.frames + " frames";
+        if (Math.abs(c.actual - v) > 0.005) {
+          const rn = document.createElement("span");
+          rn.textContent = `  (really ${fmt(c.actual)} s)`;
+          rn.style.color = "rgba(255,255,255,0.4)";
+          line.appendChild(rn);
+        }
+      } else {
+        n.textContent = "frames set by formula";
       }
-    } else {
-      n.textContent = "frames set by formula";
+      box.appendChild(line);
     }
-    box.appendChild(line);
-  }
+    box.scrollTop = keep;
+  };
+  paintPreview();
   prevSec.appendChild(box);
   bd.appendChild(prevSec);
 
@@ -638,23 +731,54 @@ function fillPanel(bd, node, rebuild) {
   colSec.appendChild(color);
   const cnote = document.createElement("div");
   cnote.className = "magik-dur-note";
-  cnote.textContent = "This node only. Save it as a default below.";
+  cnote.textContent = "Picking a colour pins it to this node. The buttons below save it as a default; \"Use default colour\" lets this node follow the default again.";
   colSec.appendChild(cnote);
+  // nothing else says the click worked, so light the pill up for a moment
+  const flash = (pill) => { pill.classList.add("on"); setTimeout(() => pill.classList.remove("on"), 900); };
+  const useDefault = panelPill("Use default colour", false, "Forget this node's own colour and follow the default", () => {
+    if (node.properties) delete node.properties.magik_duration_accent;
+    color.value = defaultAccent() || "#f66744";
+    applyAccent(node);
+    repaintExtras(node);
+    flash(useDefault);
+  });
+  const resetRow = document.createElement("div");
+  resetRow.className = "magik-dur-pills row";
+  resetRow.appendChild(useDefault);
+  colSec.appendChild(resetRow);
   const defRow = document.createElement("div");
   defRow.className = "magik-dur-pills row";
-  defRow.append(
-    panelPill("New Duration nodes", false, "Save this colour as the default for new nodes", () => {
-      try { localStorage.setItem(LS_DEFAULT_ACCENT, color.value); } catch {}
-      applyAccent(node);
-    }),
-    panelPill("Every Magik node", false, "Set the suite-wide --magik-acc colour", () => {
-      try { localStorage.setItem(LS_SUITE_ACCENT, color.value); } catch {}
-      document.documentElement.style.setProperty("--magik-acc", color.value);
-      applyAccent(node);
-    }),
-  );
+  const saveNew = panelPill("New Duration nodes", false, "Save this colour as the default for new nodes", () => {
+    try { localStorage.setItem(LS_DEFAULT_ACCENT, color.value); } catch {}
+    applyAccent(node);
+    flash(saveNew);
+  });
+  const saveSuite = panelPill("Every Magik node", false, "Set the suite-wide --magik-acc colour", () => {
+    try { localStorage.setItem(LS_SUITE_ACCENT, color.value); } catch {}
+    document.documentElement.style.setProperty("--magik-acc", color.value);
+    applyAccent(node);
+    flash(saveSuite);
+  });
+  defRow.append(saveNew, saveSuite);
   colSec.appendChild(defRow);
   bd.appendChild(colSec);
+
+  // Follow the node: something else (the canvas widgets in Manual mode, a loaded
+  // workflow, a script) can change the values while the panel is open. The draw
+  // hook calls this whenever the widget values change. It never touches the
+  // field being typed in, and a switch to or from Custom formula changes the
+  // panel's layout, so that one rebuilds (nobody is mid-edit in a field then).
+  _panelSync = () => {
+    const now = widgetValues(node);
+    if ((now.recipe === "Custom formula") !== (current === "Custom formula")) { rebuild(); return; }
+    paintRecipePills();
+    paintPreview();
+    for (const [name, fld] of numberFields) {
+      if (document.activeElement === fld.querySelector("input")) continue;
+      fld.setValue(name === "fps" ? fmt(now.fps) : now[name]);
+    }
+    if (ta && document.activeElement !== ta) ta.value = String(now.formula || "");
+  };
 }
 
 function openSettingsPanel(node) {
@@ -680,23 +804,25 @@ function openSettingsPanel(node) {
   head.append(title, x);
   // drag by the header
   head.addEventListener("pointerdown", (e) => {
-    if (e.target === x) return;
+    if (e.target === x || e.button !== 0) return;   // the close button, or not the main button
     const sx = e.clientX, sy = e.clientY;
     const r = panel.getBoundingClientRect();
     try { head.setPointerCapture(e.pointerId); } catch {}
+    const drag = new AbortController();   // one switch removes all four listeners
+    const end = () => {
+      drag.abort();
+      try { head.releasePointerCapture(e.pointerId); } catch {}
+    };
     const move = (mv) => {
       if (!(mv.buttons & 1)) { end(); return; }
       panel.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, r.left + mv.clientX - sx))}px`;
       panel.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, r.top + mv.clientY - sy))}px`;
     };
-    const end = () => {
-      head.removeEventListener("pointermove", move);
-      try { head.releasePointerCapture(e.pointerId); } catch {}
-    };
-    head.addEventListener("pointermove", move);
-    head.addEventListener("pointerup", end, { once: true });
-    head.addEventListener("pointercancel", end, { once: true });
-    head.addEventListener("lostpointercapture", end, { once: true });
+    const opts = { signal: drag.signal };
+    head.addEventListener("pointermove", move, opts);
+    head.addEventListener("pointerup", end, opts);
+    head.addEventListener("pointercancel", end, opts);
+    head.addEventListener("lostpointercapture", end, opts);
   });
 
   const body = document.createElement("div");
@@ -704,18 +830,21 @@ function openSettingsPanel(node) {
   panel.append(head, body);
 
   const rebuild = () => {
-    const scroll = body.scrollTop;
+    // The element that scrolls is the panel itself (overflow: auto, max-height),
+    // not the body inside it, so that is the scroll position to keep.
+    const scroll = panel.scrollTop;
     body.textContent = "";
     fillPanel(body, node, rebuild);
-    body.scrollTop = scroll;
+    panel.scrollTop = scroll;
+    if (panel.isConnected) keepOnScreen(panel);   // the new content may be taller
   };
   rebuild();
 
   document.body.appendChild(panel);
+  _panel = panel;       // set before applyAccent: it only paints the panel that is open
+  _panelNode = node;
   applyAccent(node);
   placeBeside(panel, nodeScreenRect(node));
-  _panel = panel;
-  _panelNode = node;
   document.addEventListener("pointerdown", outsideClosePanel, true);
   document.addEventListener("keydown", escClosePanel, true);
 }
@@ -775,7 +904,13 @@ function syncRecipeFromNumbers(node) {
   const w = widgetValues(node);
   if (w.recipe === "Custom formula" || w.recipe === "Manual") return;
   const r = RECIPES[w.recipe];
-  if (!r) return;
+  if (!r) {
+    // Not Manual, not Custom formula and not a recipe we know: a workflow saved
+    // with a recipe that was later renamed or removed. Its name no longer says
+    // anything about the numbers, so a hand edit makes it honest: Manual.
+    setWidgetValue(node, "recipe", "Manual");
+    return;
+  }
   const same =
     num(w.fps, 24, 0, 1000) === r.fps &&
     Math.trunc(num(w.step, 17, 0, 100000)) === r.step &&
@@ -930,7 +1065,11 @@ function patchOnDraw(nodeType) {
       // so resizing the node never rebuilds the buttons. The cache is per node:
       // a shared one made two nodes invalidate each other every frame.
       const key = JSON.stringify(widgetValues(this));
-      if (key !== this._magikLastKey) { this._magikLastKey = key; repaintExtras(this); }
+      if (key !== this._magikLastKey) {
+        this._magikLastKey = key;
+        repaintExtras(this);
+        if (_panelNode === this) _panelSync?.();   // keep an open panel in step with the node
+      }
     }
     return _draw?.apply(this, arguments);
   };
