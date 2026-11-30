@@ -46,7 +46,11 @@ sampler refuses.
   not a live link: edit one of the numbers by hand and the node switches to
   Manual. The same works without a browser: an API prompt that sets only
   `recipe` gets that recipe's numbers (the node sees the numeric widgets are
-  still at their defaults); any number set explicitly always wins.
+  still at their defaults); any number set explicitly always wins. The recipe
+  is only a label: a workflow saved with a recipe name this version no longer
+  lists still queues and runs on the numbers on the node (the node tells ComfyUI
+  to skip its "value not in list" check for `recipe`); editing a number then
+  switches it to Manual, like for any recipe.
 - **Manual**: edit the numbers yourself for a model that is not listed.
 - **Custom formula**: write your own expression, e.g. `(a * fps / 4 + 1) * 4
   + 1`. Uses the same safe evaluator (simpleeval) and function allow-list as
@@ -66,15 +70,30 @@ sampler refuses.
   its own button, and is re-fitted whenever you resize the node.
 - Click the gear (or double-click the chips row) to open the floating
   **Duration settings** panel (draggable by its header): **How you pick**
-  (Buttons = the chips, Slider = a range across the allowed lengths, Type it =
-  the seconds field), **Allowed durations** (comma-separated seconds; sorted,
+  (Buttons = one button per allowed length, lit only when the current length
+  matches one of them; Slider = a range from 0 up to the longest allowed length
+  and never less than 10 s, so it is not limited to the allowed lengths; Type it
+  = the seconds field, any length), **Allowed durations** (comma-separated seconds; sorted,
   de-duplicated, up to 12), **Convert to frames** (recipe pills, plus editable
   FPS / STEP / PLUS / LEAST fields — or a formula box in Custom formula mode),
   **What it will send** (a live per-length "3 s → 73 frames (really 3.04 s)"
-  list), and **Button colour** (per-node accent, with options to save it as the
-  default for new nodes or suite-wide). Everything the panel edits is written
+  list), and **Button colour** (picking a colour pins it to this node; "Use
+  default colour" lets the node follow the default again; two buttons save it
+  as the default for new nodes or for every Magik node, and light up briefly to
+  confirm). Switching the pick mode or editing the allowed lengths only moves
+  the current length when it no longer fits (Buttons: inside the shortest to
+  longest button; Slider: inside the slider's range); Type it never touches it.
+  Closing the panel commits a typed list exactly like Enter does, and opening
+  and closing it without editing changes nothing. Everything the panel edits is written
   to the real widgets / node properties, so saved workflows and API runs see
-  exactly what the panel shows.
+  exactly what the panel shows. Numbers typed into FPS / STEP / PLUS / LEAST
+  are clamped to the widget's own limits and the field shows what was applied;
+  text that is not a number is ignored and the field goes back to its old value
+  (with a red border). The panel follows the node while it is open: if the
+  numbers or the recipe change from outside (the canvas widgets in Manual mode,
+  a loaded workflow), the fields, recipe pills and list update, except for a
+  field you are typing in. A rebuild keeps the scroll position and keeps the
+  panel inside the window. Only the left mouse button drags the header.
 - A live preview line: "5 s -> 124 frames (really 5.17 s)", with the true length
   dimmed when snapping changed it. In Custom formula mode it reads "frames set
   by formula": only Python evaluates a formula, so the browser shows no count
@@ -126,8 +145,23 @@ python -m unittest discover -s tests -v
   `plus`.
 - The recipe table in this README and the one in `js/magik_duration.js` are
   checked against the recipes in `magik_duration.py`, so the three cannot drift.
+- `recipe` is accepted whatever its text (`VALIDATE_INPUTS` names it, which is
+  how ComfyUI knows to skip its list check), and an unknown name runs exactly
+  like Manual.
+- `LICENSE` exists and carries both copyright notices (this pack's and
+  pixaroma's), because MIT requires them to travel with the code.
 - The extension must stay a single file with no sibling imports, and both rows
   must keep margins that leave the node's resize corners free.
+- Optional, not part of `unittest discover` because it needs jsdom:
+  `npm install jsdom && node tests/panel_probe.mjs` opens the settings panel
+  against a fake node and checks that editing a field keeps focus and does not
+  rebuild the panel, that `seconds` changed while the panel is open is not
+  overwritten, that typed numbers are clamped, how pick mode and the allowed
+  lengths move the current length, that the panel follows outside changes, the
+  colour pin / reset, header dragging, a recipe name that no longer exists, and
+  that no handler throws. jsdom has no layout engine, so real
+  sizes and scrolling are not covered; a source check in the unit tests guards
+  the scroll position instead.
 
 ## Files
 
