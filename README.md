@@ -68,7 +68,9 @@ sampler refuses.
   `outline`, which takes up no space, so the grid layout and the row heights
   are untouched). Each label grows to the largest size that still fits inside
   its own button, and is re-fitted whenever you resize the node.
-- Click the gear (or double-click the chips row) to open the floating
+- Click the gear at the right end of the readout line (it is there in every
+  pick mode, so Slider and Type it can always get back to the panel) or
+  double-click the chips row to open the floating
   **Duration settings** panel (draggable by its header): **How you pick**
   (Buttons = one button per allowed length, lit only when the current length
   matches one of them; Slider = a range from 0 up to the longest allowed length
@@ -126,7 +128,7 @@ is set; without it, Custom formula mode falls back to the numbers on the node.
 
 ## Troubleshooting
 
-**Only the plain widgets show, no chips, gear or preview line.** The extension
+**Only the plain widgets show, no chips, gear or readout line.** The extension
 did not load. Restart ComfyUI, hard-refresh the page (Ctrl+Shift+R; browsers
 cache extension scripts), and check the browser console: a failed load names the
 file. The extension is one self-contained file (`js/magik_duration.js`), so a

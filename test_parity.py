@@ -129,6 +129,31 @@ class Frontend(unittest.TestCase):
         self.assertGreaterEqual(int(fallback[1]), 15)
 
 
+class Gear(unittest.TestCase):
+    """The settings gear must not live in a row that a pick mode hides."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, "js", "magik_duration.js"), encoding="utf-8") as fh:
+            cls.text = fh.read()
+
+    def _body(self, name):
+        m = re.search(r"function " + name + r"\(node\) \{(.*?)\n\}\n", self.text, re.S)
+        self.assertIsNotNone(m, f"{name} not found")
+        return m[1]
+
+    def test_gear_is_in_the_readout_row_which_is_always_shown(self):
+        # The chips row is hidden in Slider and Type-it mode (hideAdvanced); a gear
+        # inside it left no way back to the settings panel in those modes.
+        self.assertIn("makeGear(node)", self._body("addPreviewWidget"))
+        self.assertNotIn("magik-gear", self._body("addChipsWidget"))
+        self.assertNotIn("makeGear", self._body("addChipsWidget"))
+        self.assertNotIn("magik-gear", self._body("addSliderWidget"))
+        # and the readout row must never be in hideAdvanced's visibility map
+        visible = re.search(r"const visible = \{(.*?)\};", self._body("hideAdvanced"), re.S)[1]
+        self.assertNotIn("magik_duration_preview", visible)
+
+
 class Panel(unittest.TestCase):
     """Source guards for panel behaviour jsdom cannot observe (no layout engine)."""
 

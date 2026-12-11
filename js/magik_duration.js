@@ -7,8 +7,9 @@
 // What it adds on top of the plain widgets:
 //   - a recipe dropdown that COPIES its numbers onto the fps/step/plus/min
 //     widgets (a picker, not config: saved workflows never change retroactively)
-//   - quick duration chips (default 3/5/10 s; the gear opens a settings panel)
-//   - a live preview line: "5 s → 124 frames (really 5.17 s)" before you run
+//   - quick duration chips (default 3/5/10 s)
+//   - a live preview line: "5 s → 124 frames (really 5.17 s)" before you run, with
+//     the gear that opens the settings panel (in this row so it shows in every mode)
 //
 // The maths here is a mirror of duration_helpers.py: same clamps, same
 // round-half-to-EVEN, same non-negative modulo. Python stays the authority.
@@ -143,7 +144,7 @@ function injectCSS() {
     /* --magik-acc is an optional suite-wide accent; this is its one fallback */
     .magik-duration-chips, .magik-duration-preview, .magik-duration-slider, .magik-dur-panel { --magik-dur-acc: var(--magik-acc, #f66744); }
     .magik-duration-chips {
-      position: relative; display: flex; align-items: stretch; gap: 4px; padding: 2px 22px 2px 2px;
+      position: relative; display: flex; align-items: stretch; gap: 4px; padding: 2px;
       flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden;
       height: 100%; box-sizing: border-box;
     }
@@ -162,18 +163,18 @@ function injectCSS() {
     .magik-duration-chips .magik-chip.magik-active:hover {
       background: var(--magik-dur-acc); border-color: var(--magik-dur-acc); color: #fff;
     }
-    .magik-duration-chips .magik-gear {
-      position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+    .magik-duration-preview .magik-gear {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
       width: 16px; height: 16px; padding: 0; margin: 0; line-height: 0;
       background: none; border: none; cursor: pointer; color: #bbb;
     }
-    .magik-duration-chips .magik-gear:hover { color: var(--magik-dur-acc); }
-    .magik-duration-chips .magik-gear svg { display: block; width: 14px; height: 14px; fill: currentColor; }
+    .magik-duration-preview .magik-gear:hover { color: var(--magik-dur-acc); }
+    .magik-duration-preview .magik-gear svg { display: block; width: 14px; height: 14px; fill: currentColor; }
     .magik-duration-preview {
-      height: 100%; box-sizing: border-box; display: block;
+      position: relative; height: 100%; box-sizing: border-box; display: block;
       padding: 0 12px; font-size: 11px; line-height: 16px; color: var(--magik-dur-acc);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .magik-readout { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 22px; }
     .magik-duration-preview span + span { margin-left: 5px; }
     .magik-duration-preview .magik-dim { color: rgba(255,255,255,0.42); }
     .magik-dur-panel { position: fixed; z-index: 10010; width: 330px; max-width: 94vw; max-height: 82vh; overflow: auto; background: #2b2b2b; border: 1px solid #444; border-radius: 8px; box-shadow: 0 10px 34px rgba(0,0,0,0.55); color: #ddd; font: 12px 'Segoe UI', sans-serif; }
@@ -268,15 +269,6 @@ function addChipsWidget(node) {
       });
       element.appendChild(btn);
     }
-    const gear = document.createElement("button");
-    gear.className = "magik-gear";
-    gear.title = "Duration settings";
-    gear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>';
-    gear.addEventListener("click", (e) => {
-      e.preventDefault(); e.stopPropagation();
-      openSettingsPanel(node);
-    });
-    element.appendChild(gear);
     fitChips(element);
   };
   element.addEventListener("dblclick", (e) => {
@@ -849,9 +841,27 @@ function openSettingsPanel(node) {
   document.addEventListener("keydown", escClosePanel, true);
 }
 
+// The settings gear. It lives in the readout row because that row is shown in
+// every pick mode; the chips row is hidden in Slider and Type-it mode, which
+// used to take the gear (and the only way back to the panel) away with it.
+function makeGear(node) {
+  const gear = document.createElement("button");
+  gear.className = "magik-gear";
+  gear.title = "Duration settings";
+  gear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>';
+  gear.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    openSettingsPanel(node);
+  });
+  return gear;
+}
+
 function addPreviewWidget(node) {
   const element = document.createElement("div");
   element.className = "magik-duration-preview";
+  const text = document.createElement("div");   // render() clears this, never the gear
+  text.className = "magik-readout";
+  element.append(text, makeGear(node));
   const widget = node.addDOMWidget("magik_duration_preview", "magik_duration_preview", element, {
     getValue: () => undefined,
     setValue: () => {},
@@ -870,24 +880,24 @@ function addPreviewWidget(node) {
     const picked = parseFloat(w.seconds);
     const custom =
       w.recipe === "Custom formula" && String(w.formula || "").trim() !== "";
-    element.textContent = "";
+    text.textContent = "";
     const main = document.createElement("span");
     if (custom) {
       // a formula is only ever evaluated by Python at run time: no frame count
       main.textContent = `${fmt(picked)} s → frames set by formula`;
-      element.appendChild(main);
+      text.appendChild(main);
       return;
     }
     const frames = previewFrames(node);
     const fps = num(w.fps, 24, 0, 1000);
     const actual = fps > 0 ? frames / fps : 0;
     main.textContent = `${fmt(picked)} s → ${frames} frames`;
-    element.appendChild(main);
+    text.appendChild(main);
     if (Math.abs(actual - picked) > 0.005) {
       const dim = document.createElement("span");
       dim.className = "magik-dim";
       dim.textContent = `(really ${fmt(actual)} s)`;
-      element.appendChild(dim);
+      text.appendChild(dim);
     }
   };
   widget.renderPreview = render;

@@ -60,7 +60,10 @@ function makeNode() {
 const W = (n, name) => n.widgets.find((w) => w.name === name);
 const esc = () => document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 const setSec = (n, v) => { W(n, "seconds").value = v; W(n, "seconds").callback(v); };
-const open = (n) => { esc(); W(n, "magik_duration_chips").element.querySelector(".magik-gear").click(); };
+const gearIn = (w) => w.element?.querySelector?.(".magik-gear");
+const anyGear = (n) => n.widgets.map(gearIn).find(Boolean);
+const visibleGear = (n) => n.widgets.filter((w) => !w.hidden).map(gearIn).find(Boolean);
+const open = (n) => { esc(); anyGear(n).click(); };
 const pill = (t) => [...document.querySelectorAll(".magik-dur-pill")].find((p) => p.textContent === t);
 const fieldEl = (l) => [...document.querySelectorAll(".magik-dur-fld")].find((f) => f.querySelector("span").textContent === l).querySelector("input");
 const allowedEl = () => document.querySelector(".magik-dur-panel input[type=text]");
@@ -247,6 +250,29 @@ process.on("uncaughtException", (e) => {
   ev("pointerup", {});
   ev("pointermove", { buttons: 1, clientX: 300, clientY: 300 });
   check("14c after release the panel no longer follows the pointer", p.style.left === "150px", `left ${p.style.left}`);
+  esc();
+}
+
+// ── 16. the settings gear must be reachable in every pick mode ──
+{
+  const n = makeNode();
+  check("16a the gear lives in the readout row, not in the chips row",
+    !!gearIn(W(n, "magik_duration_preview")) && !gearIn(W(n, "magik_duration_chips")));
+  for (const [mode, label] of [["buttons", "Buttons"], ["slider", "Slider"], ["number", "Type it"]]) {
+    const m = makeNode(); m.properties.magik_duration_pick = mode; W(m, "seconds").callback(W(m, "seconds").value);
+    const g = visibleGear(m);
+    check(`16b ${label}: a gear is in a row that is shown`, !!g);
+    esc(); g?.click();
+    check(`16c ${label}: clicking it opens the panel`, !!document.querySelector(".magik-dur-panel"));
+    esc();
+  }
+  const k = makeNode();
+  for (let i = 0; i < 5; i++) { setSec(k, 3 + i); W(k, "magik_duration_preview").renderPreview(); }
+  check("16d repainting the readout never duplicates or loses the gear",
+    k.widgets.filter((w) => gearIn(w)).length === 1 && gearIn(W(k, "magik_duration_preview")));
+  const d = makeNode(); esc();
+  W(d, "magik_duration_chips").element.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+  check("16e double-clicking the chips row still opens the panel", !!document.querySelector(".magik-dur-panel"));
   esc();
 }
 
