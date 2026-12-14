@@ -10,6 +10,6 @@ dependencies = []
 Repository = "https://github.com/IA-gyz/comfyui-magik-duration"
 
 [tool.comfy]
-PublisherId = "ia-gyz"
+PublisherId = "IA-gyz"
 DisplayName = "Magik Duration"
 Icons = []
