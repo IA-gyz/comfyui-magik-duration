@@ -82,17 +82,22 @@ def _num(value, fallback, lo, hi):
 
 
 def snap_frames(raw, step, plus):
-    """Round `raw` UP to the next value of the form step*n + plus.
+    """Round `raw` UP to the next value of the form step*n + plus, n >= 0.
 
     `step <= 1` means the model has no shape requirement, so nothing moves.
     Snapping UP (never down) is deliberate: a clip that is a few frames long
-    is always safer than one the sampler refuses.
+    is always safer than one the sampler refuses. The result is never below
+    `plus`: the pattern starts at `plus` (n = 0), so a `raw` below it is
+    raised to `plus` first - a negative n would be a frame count the sampler
+    does not accept.
     """
     step = int(step)
     plus = int(plus)
     raw = int(raw)
     if step <= 1:
         return raw
+    if raw < plus:
+        raw = plus   # the pattern starts at `plus` (n >= 0)
     # Python's % is already non-negative for a negative left operand. The JS
     # mirror is NOT - it needs ((x % n) + n) % n - which is exactly the kind of
     # difference a parity test exists to catch.

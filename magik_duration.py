@@ -81,6 +81,17 @@ class MagikDuration:
     FUNCTION = "run"
     CATEGORY = "magik/Values"
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, recipe):
+        # ComfyUI skips its built-in checks - including "Value not in list" -
+        # for every input named here (execution.py, validate_inputs), so a
+        # workflow saved with a recipe name this version no longer lists still
+        # queues: the recipe is only a label and the numbers on the node are
+        # what run. Anything that is not text is still rejected.
+        if not isinstance(recipe, str):
+            return "recipe must be text"
+        return True
+
     def run(self, recipe, seconds, fps, step, plus, min_frames, formula):
         # The recipe widget is a PICKER, not config: choosing one in the browser
         # copies its numbers onto the fps/step/plus/min_frames widgets, which
